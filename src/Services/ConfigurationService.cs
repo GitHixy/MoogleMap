@@ -5,19 +5,10 @@ using Newtonsoft.Json;
 
 namespace MoogleMap.Services;
 
-/// <summary>
-/// Service for managing plugin configuration
-/// </summary>
 public class ConfigurationService : IDisposable
 {
     private readonly string configFilePath;
     private Configuration? configuration;
-
-    /// <summary>
-    /// True when no configuration file existed on disk, i.e. this is a first install.
-    /// Used to keep the release notes from greeting brand-new users.
-    /// </summary>
-    public bool IsNewConfiguration { get; private set; }
 
     public Configuration Configuration => configuration ??= LoadConfiguration();
 
@@ -26,7 +17,6 @@ public class ConfigurationService : IDisposable
         var configDirectory = Plugin.PluginInterface.ConfigDirectory.FullName;
         configFilePath = Path.Combine(configDirectory, "config.json");
 
-        // Ensure config directory exists
         Directory.CreateDirectory(configDirectory);
     }
 
@@ -65,7 +55,6 @@ public class ConfigurationService : IDisposable
         }
 
         Plugin.Log.Info("Creating new configuration");
-        IsNewConfiguration = true;
         return new Configuration();
     }
 

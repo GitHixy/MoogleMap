@@ -31,16 +31,6 @@ public abstract class Window : IDisposable
     /// <summary>Paints the themed gradient backdrop behind the contents.</summary>
     protected bool DrawBackdrop { get; set; } = true;
 
-    /// <summary>Centres the window on the viewport each time it appears.</summary>
-    protected bool CenterOnAppearing { get; set; } = false;
-
-    /// <summary>
-    /// Gate for windows that only make sense in-game. Returning false skips the frame
-    /// entirely without touching <see cref="IsOpen"/>, so the user's intent is preserved
-    /// across the title screen and character switches.
-    /// </summary>
-    protected virtual bool ShouldDraw => true;
-
     /// <summary>Called the frame the user closes the window with its title-bar button.</summary>
     protected virtual void OnClosed() { }
 
@@ -51,7 +41,7 @@ public abstract class Window : IDisposable
 
     public void Draw()
     {
-        if (!IsOpen || !ShouldDraw) return;
+        if (!IsOpen) return;
 
         try
         {
@@ -68,15 +58,9 @@ public abstract class Window : IDisposable
                 ImGui.SetNextWindowSize(Size.Value, ImGuiCond.FirstUseEver);
             }
 
-            if (BgAlpha.HasValue)
+            if (BgAlpha.HasValue && !Theme.Native)
             {
                 ImGui.SetNextWindowBgAlpha(BgAlpha.Value);
-            }
-
-            if (CenterOnAppearing)
-            {
-                var center = ImGui.GetMainViewport().GetCenter();
-                ImGui.SetNextWindowPos(center, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
             }
 
             var wasOpen = isOpen;
@@ -112,6 +96,5 @@ public abstract class Window : IDisposable
 
     public virtual void Dispose()
     {
-        // Override in derived classes if needed
     }
 }

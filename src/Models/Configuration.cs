@@ -92,6 +92,9 @@ public class Configuration
     /// <summary>Master switch. Off, the key does nothing and nothing is drawn.</summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>Draw the settings window with plain ImGui controls in the user's Dalamud style.</summary>
+    public bool UseDalamudStyle { get; set; }
+
     // Trigger
     public Keybind ToggleKey { get; set; } = new(VirtualKey.M, alt: true);
     public TriggerMode Trigger { get; set; } = TriggerMode.Toggle;

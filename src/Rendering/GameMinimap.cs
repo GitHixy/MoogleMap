@@ -20,6 +20,8 @@ public static class GameMinimap
     /// </summary>
     public static unsafe void SetHidden(bool hide)
     {
+        if (!hide && !hiddenByUs) return;
+
         var manager = RaptureAtkUnitManager.Instance();
         var unit = manager is null ? null : manager->GetAddonByName(Addon);
         if (unit is null || unit->RootNode is null)

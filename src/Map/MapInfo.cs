@@ -33,8 +33,8 @@ public sealed class MapInfo
     public string TexturePath => $"ui/map/{Key}/{Key.Replace("/", string.Empty)}_m.tex";
 
     /// <summary>
-    /// Open fields are drawn at half the scale of towns and duties: too big to survey, and
-    /// mostly walkable anyway, so they keep the painted map.
+    /// Open fields are drawn at half the scale of towns and duties. They're too big to survey
+    /// whole, so they're explored around the player.
     /// </summary>
     public bool IsOpenWorld => Scale < 1.5f;
 

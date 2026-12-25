@@ -12,6 +12,7 @@ using MoogleMap.Map;
 using MoogleMap.Models;
 using MoogleMap.Rendering;
 using MoogleMap.Services;
+using MoogleMap.UI;
 using MoogleMap.Windows;
 
 namespace MoogleMap;
@@ -25,9 +26,6 @@ public enum ExploreMode
     Survey,
 }
 
-/// <summary>
-/// Main plugin class for MoogleMap
-/// </summary>
 public sealed class Plugin : IDalamudPlugin
 {
     public string Name => "MoogleMap";
@@ -42,7 +40,6 @@ public sealed class Plugin : IDalamudPlugin
     public const float MinZoom = 1f;
     public const float MaxZoom = 24f;
 
-    // Dalamud Services
     [PluginService] public static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
     [PluginService] public static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] public static IClientState ClientState { get; private set; } = null!;
@@ -62,7 +59,6 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>Plugin-wide logger: writes to Dalamud's log and keeps a copy for the Diagnostics page.</summary>
     public static DiagnosticsLog Log { get; } = new(() => DalamudLog);
 
-    // Plugin Services
     public ConfigurationService ConfigService { get; }
     public MapService Maps { get; }
     public LiveMarkers Live { get; }
@@ -75,7 +71,6 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>How long each part takes per frame, for the Diagnostics page.</summary>
     public FrameTimes Times { get; } = new();
 
-    // Windows
     public ConfigWindow ConfigWindow { get; }
 
     public Configuration Configuration => ConfigService.Configuration;
@@ -317,7 +312,7 @@ public sealed class Plugin : IDalamudPlugin
     private static string ExploredFile(uint territory)
         => System.IO.Path.Combine(PluginInterface.ConfigDirectory.FullName, "explored", $"{territory}.bin");
 
-    private void UpdateExplorer(Configuration config, ExploreMode mode)
+    private void UpdateExplorer(Configuration config, ExploreMode mode, bool open)
     {
         var key = (ClientState.TerritoryType, mode);
         if (explorerKey != key)
@@ -332,7 +327,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         // Open fields get a little more time: there's far more ground to cover.
-        var budget = Maps.Current?.IsOpenWorld == true ? 1.5 : 1.0;
+        var budget = !open ? 0.2 : Maps.Current?.IsOpenWorld == true ? 1.5 : 1.0;
         Explorer.Times = Times;
         Explorer.Bounds = mode == ExploreMode.Survey ? Maps.Bounds : null;
         var airborne = Condition[ConditionFlag.InFlight] || Condition[ConditionFlag.Diving];
@@ -462,25 +457,28 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             var config = Configuration;
+            var total = FrameTimes.Start();
             HandleKeys(config);
             ServerBar.Update();
             GameMinimap.SetHidden(config.Enabled && config.HideGameMinimap && HiddenReason is null or "in combat");
 
             if (!ClientState.IsLoggedIn) return;
 
+            var open = WantsMap || Overlay.Shown > 0.001f || ConfigWindow.IsOpen;
             var mode = ExplorerMode;
             var start = FrameTimes.Start();
-            Maps.Update(config, Now, mode == ExploreMode.Survey ? Explorer : null);
+            Maps.Update(config, Now, mode == ExploreMode.Survey ? Explorer : null, open);
             Times.Add("map update", start);
             start = FrameTimes.Start();
-            Live.Update(config, Maps.Current, Now);
+            Live.Update(config, Maps.Current, Now, open);
             Times.Add("markers", start);
             start = FrameTimes.Start();
-            UpdateExplorer(config, mode);
+            UpdateExplorer(config, mode, open);
             Times.Add("explorer", start);
             if (config.ShowTrail && Live.PlayerPosition is { } walked && !Condition[ConditionFlag.BetweenAreas])
                 Trail.Update(walked, Now, Math.Clamp(config.TrailSeconds, 3f, 30f));
             UpdateProgress(mode, (float)framework.UpdateDelta.TotalSeconds);
+            Times.Add("framework total", total);
         }
         catch (Exception ex)
         {
@@ -492,12 +490,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void HandleKeys(Configuration config)
     {
-        var binds = new[] { config.ToggleKey, config.ZoomInKey, config.ZoomOutKey };
-
         // Keys typed into chat, a text box or another window aren't meant for the map.
         if (!config.Enabled || !KeyWatcher.GameHasFocus || IsTyping() || ConfigWindow.CapturingKey)
         {
-            Keys.Suppress(binds);
+            Keys.Suppress(config.ToggleKey, config.ZoomInKey, config.ZoomOutKey);
             holding = false;
             return;
         }
@@ -533,6 +529,7 @@ public sealed class Plugin : IDalamudPlugin
             Overlay.Draw(WantsMap, ImGui.GetIO().DeltaTime);
             Times.Add("drawing", start);
             Layout.Draw(Overlay.View);
+            Theme.Native = Configuration.UseDalamudStyle;
             ConfigWindow.Draw();
         }
         catch (Exception ex)

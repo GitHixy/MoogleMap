@@ -98,7 +98,8 @@ public sealed class LiveMarkers
 
     /// <summary>
     /// Where characters are standing this tick, whether or not they're shown: anywhere a person,
-    /// NPC or minion stands is walkable, which is what the explorer grows from.
+    /// NPC or minion stands is walkable, which is what the explorer grows from. Gathered a few
+    /// times a second, and empty on the ticks in between.
     /// </summary>
     public List<Vector3> Seeds { get; } = new(256);
 
@@ -128,16 +129,58 @@ public sealed class LiveMarkers
     private readonly HashSet<uint> seenThisTick = [];
     private const uint EngagementKey = 0x10000;
 
-    public void Update(Configuration config, MapInfo? map, double now)
+    /// <summary>Seconds between gathering seeds.</summary>
+    private const double SeedInterval = 0.25;
+    private double seedsAt;
+
+    private bool collecting;
+    private double fatesSince;
+
+    /// <summary>Parsed object names, and when each expires. Parsing them every frame is slow in cities.</summary>
+    private readonly Dictionary<(nint Address, ulong Id), (string Name, double Until)> names = new();
+    private const double NameLifetime = 5.0;
+    private const double EmptyNameLifetime = 0.5;
+    private const int MaxNames = 2048;
+
+    private static readonly Dictionary<uint, (byte Role, string Name)> Jobs = new();
+
+    /// <param name="collect">Whether the map is showing. If not, only the player and the seeds are updated.</param>
+    public void Update(Configuration config, MapInfo? map, double now, bool collect)
     {
-        building.Clear();
         Seeds.Clear();
-        positions.Clear();
 
         var me = Plugin.ObjectTable.LocalPlayer;
         PlayerPosition = me?.Position;
         PlayerRotation = me?.Rotation ?? 0f;
         PlayerHealth = me is { MaxHp: > 0 } ? Math.Clamp(me.CurrentHp / (float)me.MaxHp, 0f, 1f) : null;
+
+        var seeding = now >= seedsAt;
+        if (seeding) seedsAt = now + SeedInterval;
+
+        if (!collect)
+        {
+            if (collecting)
+            {
+                collecting = false;
+                ready.Clear();
+                fates.Clear();
+                leaving.Clear();
+                Target = null;
+            }
+
+            if (seeding && me is not null)
+                foreach (var obj in Plugin.ObjectTable)
+                    if (obj is not null && obj.Address != me.Address && Stands(obj.ObjectKind))
+                        Seeds.Add(obj.Position);
+            return;
+        }
+
+        // FATEs already running when the map opens don't play their entrance.
+        fatesSince = collecting ? now : now - 60.0;
+        collecting = true;
+        building.Clear();
+        positions.Clear();
+        if (names.Count > MaxNames) names.Clear();
 
         var target = Plugin.TargetManager.Target;
         Target = target is null ? null : (target.Position, target.HitboxRadius);
@@ -154,9 +197,9 @@ public sealed class LiveMarkers
             {
                 if (obj is null || obj.Address == me.Address) continue;
                 positions[obj.GameObjectId] = obj.Position;
-                if (obj.ObjectKind is ObjectKind.Pc or ObjectKind.BattleNpc or ObjectKind.EventNpc or ObjectKind.Retainer or ObjectKind.Companion)
+                if (seeding && Stands(obj.ObjectKind))
                     Seeds.Add(obj.Position);
-                if (Classify(config, obj, me.GameObjectId, bossHp) is { } marker)
+                if (Classify(config, obj, me.GameObjectId, bossHp, now) is { } marker)
                     building.Add(marker);
             }
         }
@@ -187,6 +230,7 @@ public sealed class LiveMarkers
         positions.Clear();
         fates.Clear();
         leaving.Clear();
+        names.Clear();
         PlayerPosition = null;
         Target = null;
     }
@@ -194,7 +238,20 @@ public sealed class LiveMarkers
     /// <summary>How many times the player's health an enemy needs to count as a boss.</summary>
     private const uint BossHealthRatio = 15;
 
-    private static LiveMarker? Classify(Configuration config, IGameObject obj, ulong me, ulong bossHp)
+    private static bool Stands(ObjectKind kind)
+        => kind is ObjectKind.Pc or ObjectKind.BattleNpc or ObjectKind.EventNpc or ObjectKind.Retainer or ObjectKind.Companion;
+
+    private string NameOf(IGameObject obj, double now)
+    {
+        var key = (obj.Address, obj.GameObjectId);
+        if (names.TryGetValue(key, out var known) && now < known.Until) return known.Name;
+
+        var name = obj.Name.TextValue;
+        names[key] = (name, now + (name.Length > 0 ? NameLifetime : EmptyNameLifetime));
+        return name;
+    }
+
+    private LiveMarker? Classify(Configuration config, IGameObject obj, ulong me, ulong bossHp, double now)
     {
         var kind = obj.ObjectKind;
 
@@ -203,7 +260,7 @@ public sealed class LiveMarkers
             if (obj is not ICharacter pc) return null;
             var party = (pc.StatusFlags & (StatusFlags.PartyMember | StatusFlags.AllianceMember)) != 0;
             if (party ? !config.ShowParty : !config.ShowPlayers) return null;
-            return party ? WithJob(Make(MarkerKind.Party, obj, obj.Name.TextValue), pc) : Make(MarkerKind.Player, obj, obj.Name.TextValue);
+            return party ? WithJob(Make(MarkerKind.Party, obj), pc) : Make(MarkerKind.Player, obj);
         }
 
         // Anything below must be something you can actually see and click.
@@ -215,7 +272,7 @@ public sealed class LiveMarkers
             && (kind != ObjectKind.BattleNpc || obj is IBattleNpc { StatusFlags: var flags } && (flags & StatusFlags.Hostile) == 0)
             && NamePlateIcon(obj) is var questIcon and not 0)
         {
-            var q = Make(MarkerKind.QuestNpc, obj, obj.Name.TextValue);
+            var q = Make(MarkerKind.QuestNpc, obj, config.NpcNames ? NameOf(obj, now) : null);
             q.Icon = questIcon;
             return q;
         }
@@ -229,37 +286,39 @@ public sealed class LiveMarkers
                 if (hostile && npc.BattleNpcKind == BattleNpcSubKind.Combatant)
                 {
                     if (!config.ShowEnemies) return null;
-                    var m = Make(MarkerKind.Enemy, obj, obj.Name.TextValue);
+                    var boss = config.BossSpotlight && npc.MaxHp >= bossHp;
+                    var m = Make(MarkerKind.Enemy, obj, boss || config.EnemyNames ? NameOf(obj, now) : null);
                     m.Active = (npc.StatusFlags & StatusFlags.InCombat) != 0;
                     m.TargetsYou = npc.TargetObjectId == me;
                     m.Health = Math.Clamp(npc.CurrentHp / (float)npc.MaxHp, 0f, 1f);
-                    m.Boss = config.BossSpotlight && npc.MaxHp >= bossHp;
+                    m.Boss = boss;
                     return m;
                 }
 
                 if (npc.BattleNpcKind == BattleNpcSubKind.NpcPartyMember)
-                    return config.ShowParty ? WithJob(Make(MarkerKind.Party, obj, obj.Name.TextValue), npc) : null;
+                    return config.ShowParty ? WithJob(Make(MarkerKind.Party, obj), npc) : null;
 
                 // Pets and chocobos crowd the map for nothing; other friendly fighters stay.
                 if (npc.BattleNpcKind is BattleNpcSubKind.Pet or BattleNpcSubKind.Buddy) return null;
-                return config.ShowNpcs ? Make(MarkerKind.Ally, obj, obj.Name.TextValue) : null;
+                return config.ShowNpcs ? Make(MarkerKind.Ally, obj) : null;
 
             case ObjectKind.EventNpc:
-                return config.ShowNpcs ? Make(MarkerKind.Npc, obj, obj.Name.TextValue) : null;
+                return config.ShowNpcs ? Make(MarkerKind.Npc, obj, config.NpcNames ? NameOf(obj, now) : null) : null;
 
             case ObjectKind.Treasure:
-                return config.ShowObjects ? Make(MarkerKind.Treasure, obj, obj.Name.TextValue) : null;
+                return config.ShowObjects ? Make(MarkerKind.Treasure, obj, config.ObjectNames ? NameOf(obj, now) : null) : null;
 
             case ObjectKind.Aetheryte:
-                return config.ShowObjects ? Make(MarkerKind.Aetheryte, obj, obj.Name.TextValue) : null;
+                return config.ShowObjects ? Make(MarkerKind.Aetheryte, obj, config.ObjectNames ? NameOf(obj, now) : null) : null;
 
             case ObjectKind.GatheringPoint:
-                return config.ShowGathering ? Make(MarkerKind.Gathering, obj, obj.Name.TextValue) : null;
+                return config.ShowGathering ? Make(MarkerKind.Gathering, obj, config.ObjectNames ? NameOf(obj, now) : null) : null;
 
             case ObjectKind.EventObj:
                 // Nameless event objects are triggers and scenery, not things worth a marker.
-                var name = obj.Name.TextValue;
-                return config.ShowObjects && name.Length > 0 ? Make(MarkerKind.Interactable, obj, name) : null;
+                if (!config.ShowObjects) return null;
+                var name = NameOf(obj, now);
+                return name.Length > 0 ? Make(MarkerKind.Interactable, obj, name) : null;
         }
 
         return null;
@@ -361,16 +420,16 @@ public sealed class LiveMarkers
             }
         }
 
-        if (character.ClassJob.ValueNullable is { } job)
-        {
-            marker.Role = job.Role;
-            marker.Job = job.Abbreviation.ToString();
-        }
+        var id = character.ClassJob.RowId;
+        if (!Jobs.TryGetValue(id, out var job))
+            Jobs[id] = job = character.ClassJob.ValueNullable is { } row ? (row.Role, row.Abbreviation.ToString()) : ((byte)0, string.Empty);
+        marker.Role = job.Role;
+        marker.Job = job.Name;
 
         return marker;
     }
 
-    private static LiveMarker Make(MarkerKind kind, IGameObject obj, string? name) => new()
+    private static LiveMarker Make(MarkerKind kind, IGameObject obj, string? name = null) => new()
     {
         Kind = kind,
         Position = obj.Position,
@@ -402,13 +461,12 @@ public sealed class LiveMarkers
             if (fate.State is not (FateState.Running or FateState.Preparing)) continue;
 
             seenThisTick.Add(id);
-            var since = fates.TryGetValue(id, out var known) ? known.Since : now;
+            var since = fates.TryGetValue(id, out var known) ? known.Since : fatesSince;
             var marker = new LiveMarker
             {
                 Kind = MarkerKind.Fate,
                 Position = fate.Position,
                 Radius = fate.Radius,
-                Name = fate.Name.TextValue,
                 Icon = fate.MapIconId != 0 ? fate.MapIconId : fate.IconId,
                 Active = fate.State == FateState.Running,
                 Progress = fate.Progress / 100f,
@@ -481,14 +539,13 @@ public sealed class LiveMarkers
 
             ref readonly var data = ref ev.MapMarker;
             seenThisTick.Add(id);
-            var since = fates.TryGetValue(id, out var known) ? known.Since : now;
+            var since = fates.TryGetValue(id, out var known) ? known.Since : fatesSince;
             var marker = new LiveMarker
             {
                 Kind = MarkerKind.Fate,
                 Engagement = true,
                 Position = data.Position,
                 Radius = data.Radius,
-                Name = ev.Name.ToString(),
                 Icon = data.IconId,
                 Active = ev.State == DynamicEventState.Battle,
                 Progress = ev.Progress / 100f,
@@ -508,6 +565,7 @@ public sealed class LiveMarkers
     {
         fates.Clear();
         leaving.Clear();
+        names.Clear();
     }
 
     private void Leave(LiveMarker marker, FateOutcome outcome, double now)

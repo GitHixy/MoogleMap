@@ -39,7 +39,7 @@ public sealed class MapOverlay : IDisposable
 
     /// <summary>
     /// Counts frames, so work done once a frame (projecting the map and its walls onto the screen)
-    /// is reused by every piece the map is drawn in around game windows, rather than redone each time.
+    /// is only done once however many times it's drawn.
     /// </summary>
     private int frame;
     private readonly Dictionary<ulong, ProjectedGrid> grids = new();
@@ -121,13 +121,10 @@ public sealed class MapOverlay : IDisposable
             return;
         }
 
-        foreach (var (min, max) in free)
-        {
-            dl.PushClipRect(min, max, true);
-            DrawContent(dl, view, config, player.Value, min, max);
-            if (banners) DrawBanners(dl);
-            dl.PopClipRect();
-        }
+        var first = ClippedPieces.Begin(dl, view.Center - reach, view.Center + reach);
+        DrawContent(dl, view, config, player.Value, view.Center - reach, view.Center + reach);
+        if (banners) DrawBanners(dl);
+        ClippedPieces.End(dl, first, free);
     }
 
     /// <summary>
@@ -140,7 +137,7 @@ public sealed class MapOverlay : IDisposable
             dl.AddImage(banner.Texture, banner.Min, banner.Max, banner.Uv0, banner.Uv1, Draw2D.Color(Vector4.One, banner.Alpha));
     }
 
-    /// <param name="clipMin">The piece of screen being drawn into: what's wholly outside it is skipped.</param>
+    /// <param name="clipMin">The part of the screen being drawn into: what's wholly outside it is skipped.</param>
     private void DrawContent(ImDrawListPtr dl, MapView view, Configuration config, Vector3 player, Vector2 clipMin, Vector2 clipMax)
     {
         var effects = config.Effects;

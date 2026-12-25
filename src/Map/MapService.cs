@@ -32,6 +32,8 @@ public sealed class MapService : IDisposable
 {
     /// <summary>Seconds between redraws while the explorer keeps finding floor.</summary>
     private const double FuseInterval = 1.5;
+    /// <summary>The same while the map is closed.</summary>
+    private const double ClosedFuseInterval = 15.0;
     /// <summary>Seconds a new version takes to fade in, and an old one to fade out.</summary>
     private const double FadeTime = 0.4;
     /// <summary>Processed maps kept in memory.</summary>
@@ -60,7 +62,7 @@ public sealed class MapService : IDisposable
     private int fusedRevision = -1;
     /// <summary>Cell size of the last explorer snapshot, needed to place its cells on the map.</summary>
     private float snapshotCell = 1f;
-    private double fuseAt;
+    private double fusedAt = double.MinValue;
 
     public MapInfo? Current { get; private set; }
     /// <summary>What to draw this frame, oldest first, each with its fade.</summary>
@@ -95,7 +97,7 @@ public sealed class MapService : IDisposable
     /// Framework tick: notices map changes, settings that need a new texture, and new floor from
     /// the explorer worth redrawing for. Pass null when the explorer isn't surveying this map.
     /// </summary>
-    public void Update(Configuration config, double now, Explorer? survey)
+    public void Update(Configuration config, double now, Explorer? survey, bool open)
     {
         logEvents = config.LogEvents;
         var mapId = Plugin.ClientState.MapId;
@@ -119,9 +121,9 @@ public sealed class MapService : IDisposable
             return;
         }
 
-        if (survey is not null && survey.Revision != fusedRevision && now >= fuseAt && !Loading)
+        if (survey is not null && survey.Revision != fusedRevision && now - fusedAt >= (open ? FuseInterval : ClosedFuseInterval) && !Loading)
         {
-            fuseAt = now + FuseInterval;
+            fusedAt = now;
             Load(map, requested, Cells(survey));
         }
     }

@@ -103,54 +103,41 @@ public static class Draw2D
     /// can be stroked several times over.
     /// </summary>
     /// <param name="band">Lights only where a sweep band crosses, on top of the rim fade.</param>
-    public static void FadedPolyline(ImDrawListPtr dl, ReadOnlySpan<Vector2> points, ReadOnlySpan<float> fades,
+    public static unsafe void FadedPolyline(ImDrawListPtr dl, ReadOnlySpan<Vector2> points, ReadOnlySpan<float> fades,
         Vector4 colour, float alpha, float thickness, Effects.SweepBand? band = null)
     {
         const float steps = 16f;
-        var count = 0;
+        var from = 0;
         var level = -1;
-        var previous = Vector2.Zero;
 
         for (var i = 0; i < points.Length; i++)
         {
-            var s = points[i];
-            var shape = band is { } b ? b.At(s) : 1f;
+            var shape = band is { } b ? b.At(points[i]) : 1f;
             var l = (int)MathF.Round(fades[i] * shape * steps);
+            if (l == level) continue;
 
-            if (l != level)
+            if (i - from > 1 && level > 0)
             {
-                if (count > 1 && level > 0)
-                {
-                    // The segment into this point still belongs to the old run; the new one starts here.
-                    dl.PathLineTo(s);
-                    dl.PathStroke(Color(colour, alpha * level / steps), ImDrawFlags.None, thickness);
-                    dl.PathLineTo(s);
-                    level = l;
-                    count = 1;
-                    previous = s;
-                    continue;
-                }
-
-                // Nothing worth stroking so far: start over, taking the segment into this point.
-                dl.PathClear();
-                level = l;
-                count = 0;
-                if (i > 0)
-                {
-                    dl.PathLineTo(previous);
-                    count = 1;
-                }
+                // The segment into this point still belongs to the old run; the new one starts here.
+                Stroke(points[from..(i + 1)], level);
+                from = i;
             }
-
-            dl.PathLineTo(s);
-            count++;
-            previous = s;
+            else
+            {
+                // Nothing worth stroking so far: start over, taking the segment into this point.
+                from = Math.Max(0, i - 1);
+            }
+            level = l;
         }
 
-        if (count > 1 && level > 0)
-            dl.PathStroke(Color(colour, alpha * level / steps), ImDrawFlags.None, thickness);
-        else
-            dl.PathClear();
+        if (points.Length - from > 1 && level > 0)
+            Stroke(points[from..], level);
+
+        void Stroke(ReadOnlySpan<Vector2> run, int at)
+        {
+            fixed (Vector2* first = run)
+                dl.AddPolyline(first, run.Length, Color(colour, alpha * at / steps), ImDrawFlags.None, thickness);
+        }
     }
 
     /// <summary>A FontAwesome glyph centred on a point, with the same soft shadow as labels.</summary>

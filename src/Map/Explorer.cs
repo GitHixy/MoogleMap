@@ -115,6 +115,12 @@ public sealed class Explorer
     private Task<Loaded?>? loading;
     private readonly Stopwatch watch = new();
     private int cursor;
+    /// <summary>Frontier entries skipped in a row for being out of reach, and where the player was at the first.</summary>
+    private int passedOver;
+    private Vector3 passedFrom;
+    /// <summary>How far the player moves, in cells, before a frontier all out of reach is searched again.</summary>
+    private const float SettledCells = 2f;
+    private float passedReach;
     private bool warnedBarren;
 
     /// <summary>Where the time goes, part by part, for the Diagnostics page.</summary>
@@ -154,6 +160,7 @@ public sealed class Explorer
         frontier.Clear();
         loading = null;
         cursor = 0;
+        passedOver = 0;
         warnedBarren = false;
         Progress = 1f;
         progressAt = 0;
@@ -205,6 +212,7 @@ public sealed class Explorer
         walked = loaded.Walked;
         walkedZone = loaded.WalkedZone;
         cursor = 0;
+        passedOver = 0;
         Revision++;
         Plugin.Log.Debug("Loaded {Count} explored cells for territory {Territory}", cells.Count, Territory);
         return true;
@@ -225,6 +233,7 @@ public sealed class Explorer
 
         watch.Restart();
         var start = Services.FrameTimes.Start();
+        var waiting = frontier.Count;
 
         if (!airborne && Seed(player, remember: false))
             Walk(player);
@@ -244,24 +253,45 @@ public sealed class Explorer
         Times?.Add("explorer seeds", start);
         start = Services.FrameTimes.Start();
 
+        // With every entry out of reach, wait until the player moves or the frontier grows.
+        var moved = new Vector2(player.X - passedFrom.X, player.Z - passedFrom.Z).Length() > SettledCells * Cell;
+        if (moved || reach != passedReach || frontier.Count != waiting || passedOver == 0)
+        {
+            passedOver = 0;
+            passedFrom = player;
+            passedReach = reach;
+        }
+        bool Settled() => reach > 0f && passedOver >= frontier.Count;
+
         var reachSq = reach * reach;
         var scanned = 0;
-        while (frontier.Count > 0 && watch.Elapsed.TotalMilliseconds < budgetMs)
+        while (!Settled() && frontier.Count > 0 && watch.Elapsed.TotalMilliseconds < budgetMs)
         {
             if (cursor >= frontier.Count) cursor = 0;
-            var p = frontier[cursor];
 
             if (reach > 0f)
             {
-                if (scanned++ > ScanLimit) break;
-                var dx = (p.X + 0.5f) * Cell - player.X;
-                var dz = (p.Z + 0.5f) * Cell - player.Z;
-                if (dx * dx + dz * dz > reachSq)
+                var found = false;
+                while (scanned++ <= ScanLimit && !Settled())
                 {
+                    if (cursor >= frontier.Count) cursor = 0;
+                    var q = frontier[cursor];
+                    var dx = (q.X + 0.5f) * Cell - player.X;
+                    var dz = (q.Z + 0.5f) * Cell - player.Z;
+                    if (dx * dx + dz * dz <= reachSq)
+                    {
+                        found = true;
+                        break;
+                    }
                     cursor++;
-                    continue;
+                    passedOver++;
                 }
+                if (!found) break;
+                passedOver = 0;
+                passedFrom = player;
             }
+
+            var p = frontier[cursor];
 
             // Swap-remove: order doesn't matter and it keeps removal cheap.
             frontier[cursor] = frontier[^1];
@@ -277,7 +307,12 @@ public sealed class Explorer
         Times?.Add("explorer sides", start);
 
         var now = Environment.TickCount64 / 1000.0;
-        if (progressScan is not null || now >= progressAt)
+        if (Settled())
+        {
+            Progress = 1f;
+            progressScan = null;
+        }
+        else if (progressScan is not null || now >= progressAt)
         {
             start = Services.FrameTimes.Start();
             UpdateProgress(player, reach);
@@ -646,8 +681,6 @@ public sealed class Explorer
             return false;
         }
     }
-
-    public bool IsFloor(int x, int z) => cells.ContainsKey(Key(x, z));
 
     /// <summary>Every walkable cell, levels flattened, for drawing.</summary>
     public IEnumerable<(int X, int Z)> Floor()

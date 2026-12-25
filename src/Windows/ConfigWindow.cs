@@ -23,8 +23,8 @@ public class ConfigWindow : Window
     private int section;
 
     private const int ReportLineLimit = 200;
-    private const float LabelWidth = 170f;
-    private const float ControlWidth = 230f;
+    private static float LabelWidth => Theme.Scaled(170f);
+    private static float ControlWidth => Theme.Scaled(230f);
 
     private bool changed;
     private double saveAt = double.MaxValue;
@@ -84,7 +84,7 @@ public class ConfigWindow : Window
             Theme.WindowHeader(FontAwesomeIcon.Map, "MoogleMap", Sections[section].Blurb, DrawHeaderActions);
 
             var avail = ImGui.GetContentRegionAvail();
-            const float railWidth = 158f;
+            var railWidth = Theme.Scaled(158f);
 
             DrawNavRail(new Vector2(railWidth, avail.Y));
 
@@ -143,6 +143,8 @@ public class ConfigWindow : Window
         var preview = Config.PreviewWhileConfiguring;
         var label = preview ? "Preview on" : "Preview off";
         var buttonWidth = 130f;
+        if (Theme.Native)
+            buttonWidth = Math.Max(buttonWidth, ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2f);
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + width - buttonWidth);
         if (preview ? Theme.PrimaryButton(label, new Vector2(buttonWidth, 0)) : Theme.GhostButton(label, new Vector2(buttonWidth, 0), Theme.Gold))
         {
@@ -153,8 +155,32 @@ public class ConfigWindow : Window
             Theme.Tooltip("Keeps the map on screen while this window is open, so you see every change as you make it.");
     }
 
+    private void DrawPlainNav(Vector2 size)
+    {
+        using var child = Theme.Card("##ConfigNav", size);
+        if (!child) return;
+
+        for (var i = 0; i < Sections.Length; i++)
+        {
+            if (!ImGui.Selectable(Sections[i].Label, section == i)) continue;
+            section = i;
+            capturing = null;
+        }
+
+        ImGui.Separator();
+        ImGui.PushTextWrapPos();
+        ImGui.TextUnformatted(StatusSummary().Text);
+        ImGui.PopTextWrapPos();
+    }
+
     private void DrawNavRail(Vector2 size)
     {
+        if (Theme.Native)
+        {
+            DrawPlainNav(size);
+            return;
+        }
+
         var dl = ImGui.GetWindowDrawList();
         var origin = ImGui.GetCursorScreenPos();
 
@@ -359,6 +385,17 @@ public class ConfigWindow : Window
 
     private void DrawLook()
     {
+        Theme.SectionHeader("This window", FontAwesomeIcon.WindowMaximize);
+        Row("Window style");
+        var style = Config.UseDalamudStyle ? 1 : 0;
+        if (Theme.SegmentedControl("##WindowStyle", ref style, "MoogleMap", "Dalamud"))
+        {
+            Config.UseDalamudStyle = style == 1;
+            changed = true;
+        }
+        HelpAfter("Dalamud uses the standard controls and your Dalamud style. Map colours are set separately, below and under Markers.");
+
+        ImGui.Dummy(new Vector2(0, 8));
         Theme.SectionHeader("Colours", FontAwesomeIcon.Palette);
         ColorRow("Floor", Config.FloorColor, v => Config.FloorColor = v);
         ColorRow("Walls", Config.EdgeColor, v => Config.EdgeColor = v);
@@ -961,7 +998,7 @@ public class ConfigWindow : Window
         ImGui.TextColored(Theme.TextMuted, $"Version {Version}  ·  by GitHixy");
 
         ImGui.Dummy(new Vector2(0, 6));
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Min(ImGui.GetContentRegionAvail().X, 440f));
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Min(ImGui.GetContentRegionAvail().X, Theme.Scaled(440f)));
         ImGui.TextColored(Theme.Text,
             "A see-through map over your screen, one key away: the game's own maps traced into clean outlines, " +
             "the floor mapped as you explore where there's no map, and everyone around you, live.");
@@ -970,7 +1007,12 @@ public class ConfigWindow : Window
         ImGui.Dummy(new Vector2(0, 14));
         Theme.SectionHeader("Support", FontAwesomeIcon.Heart);
 
-        using (ImRaii.PushColor(ImGuiCol.Button, Theme.Alpha(Theme.PatreonCoral, 0.85f))
+        if (Theme.Native)
+        {
+            if (Theme.PrimaryButton("Support me on Patreon", new Vector2(230, 34)))
+                OpenUrl(Plugin.PatreonUrl);
+        }
+        else using (ImRaii.PushColor(ImGuiCol.Button, Theme.Alpha(Theme.PatreonCoral, 0.85f))
                    .Push(ImGuiCol.ButtonHovered, Theme.Lighten(Theme.PatreonCoral, 0.12f))
                    .Push(ImGuiCol.ButtonActive, new Vector4(0.85f, 0.20f, 0.24f, 1.0f))
                    .Push(ImGuiCol.Text, Theme.Text))
@@ -1008,6 +1050,14 @@ public class ConfigWindow : Window
 
     private static void ShortcutRow(string command, string description)
     {
+        if (Theme.Native)
+        {
+            ImGui.TextUnformatted(command);
+            ImGui.SameLine(LabelWidth);
+            ImGui.TextUnformatted(description);
+            return;
+        }
+
         var dl = ImGui.GetWindowDrawList();
         var p = ImGui.GetCursorScreenPos();
         var ts = ImGui.CalcTextSize(command);
@@ -1039,7 +1089,7 @@ public class ConfigWindow : Window
 
     private static void Wrapped(string text)
     {
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Min(ImGui.GetContentRegionAvail().X, 520f));
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Min(ImGui.GetContentRegionAvail().X, Theme.Scaled(520f)));
         ImGui.TextColored(Theme.TextMuted, text);
         ImGui.PopTextWrapPos();
     }

@@ -88,7 +88,6 @@ public sealed class Keybind
         && key is not (VirtualKey.NO_KEY or VirtualKey.ESCAPE or VirtualKey.LBUTTON or VirtualKey.RBUTTON
             or VirtualKey.MBUTTON or VirtualKey.XBUTTON1 or VirtualKey.XBUTTON2);
 
-    public Keybind Clone() => new(Key, Ctrl, Shift, Alt);
 }
 
 /// <summary>

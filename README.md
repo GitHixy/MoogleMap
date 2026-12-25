@@ -14,7 +14,7 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for Final Fantasy XIV th
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Dalamud API](https://img.shields.io/badge/Dalamud%20API-15-6FB8E0)
-![Version](https://img.shields.io/badge/version-0.1.2-D6B068)
+![Version](https://img.shields.io/badge/version-0.1.3-D6B068)
 
 ---
 
@@ -42,7 +42,7 @@ Deep dungeon floors (and a few other places) have no map picture at all: the gam
 - **Waymarks** (A to D, 1 to 4) where they're placed, and **signs** (attack, bind, ignore, shapes) over whoever they mark.
 - Enemies whose target is **you** in their own colour, and a turning **ring** around your current target.
 - In duties the **boss** gets a crown, a bigger marker, and its name and health always on show.
-- Your **trail**: where you've walked in the last few minutes, fading as it ages.
+- Your **trail**: where you've walked in the last few seconds, fading as it ages.
 - A **compass** - N, E, S, W - inside the map, turning with it.
 - You, as an arrow, with your camera's view as a soft cone.
 
@@ -60,6 +60,7 @@ Every layer can be turned off, and names for enemies, NPCs and objects are separ
 - Hides in cutscenes, GPose and loading screens, and optionally in combat.
 - **Round, square, wide or tall**, at any size: drag it into place and resize it right on screen. Its outline only shows while you edit.
 - Zoom and opacity are kept **per kind of place** - duties, towns, open fields - and switch as you travel.
+- The settings window can use your Dalamud style instead of MoogleMap's: **Look → Window style**.
 - Colours, rotation and position are all yours to tune, with the map shown live while the settings are open.
 
 ## Getting started
@@ -79,7 +80,7 @@ Every layer can be turned off, and names for enemies, NPCs and objects are separ
 
 Dungeon maps keep their parchment perfectly flat and draw the floor as a slightly lighter, less yellow area, fenced in by a brown shadow along every wall. MoogleMap uses both clues - the colour, and being enclosed by that shadow - since each catches what the other misses, then closes the gaps left by place names and drops stray specks. The edge of that floor becomes smooth wall lines, drawn on top at a fixed thickness.
 
-Exploring uses the same collision the game uses to keep you on the ground. From a known walkable spot, each step to a neighbouring yalm first checks for a wall at chest height, then looks for ground from just above your feet, which is what lets it pass under bridges and arches instead of landing on them. Every level of a spot is kept, so a street and the walkway over it are both walkable. It spends about a millisecond a frame and never touches anything the game doesn't already have loaded.
+Exploring uses the same collision the game uses to keep you on the ground. From a known walkable spot, each step to a neighbouring yalm first checks for a wall at chest height, then looks for ground from just above your feet, which is what lets it pass under bridges and arches instead of landing on them. Every level of a spot is kept, so a street and the walkway over it are both walkable. It spends about a millisecond a frame while there's ground left to find, less with the map closed, and never touches anything the game doesn't already have loaded.
 
 Nothing is shipped with the plugin: it works from the game's own files and world, in any language, and keeps up with new content by itself.
 
